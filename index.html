@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Annihilator – Tibia-inspirerat minispel</title>
+<style>
+  body{margin:0;background:#111;color:#eee;font-family:Georgia,serif;text-align:center}
+  h1{margin:10px 0 0;color:#e8b04a}
+  p{margin:4px 10px;font-size:14px;color:#bbb}
+  canvas{background:#2a1a14;border:4px solid #6b4a2a;margin-top:8px;max-width:98vw}
+  button{font-size:18px;padding:8px 18px;margin:6px;background:#6b4a2a;color:#fff;border:2px solid #e8b04a;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>⚔️ Annihilator</h1>
+<p>Du (🧙) + 5 riddare mot 6 demoner. Pilar/WASD = gå · Mellanslag = attackera · E = healing potion (3 st) · Gå in i spaken (🔧) för att börja!</p>
+<canvas id="c" width="640" height="512"></canvas><br>
+<button id="restart">Starta om</button>
+<script>
+const T = 64, W = 10, H = 8;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const keys = {};
+let state, units, msg, potions, lever, chest, last;
+
+function mk(x, y, kind, name) {
+  const demon = kind === 'demon';
+  return { x, y, kind, name, hp: demon ? 60 : 45, max: demon ? 60 : 45,
+    dmg: demon ? [3, 9] : [4, 10], cd: 0, mv: 0, you: false };
+}
+function reset() {
+  state = 'idle'; msg = 'Gå in i spaken 🔧 i övre högra hörnet.'; potions = 3;
+  lever = { x: 9, y: 0 }; chest = { x: 5, y: 0 };
+  units = [];
+  for (let i = 0; i < 6; i++) { const u = mk(i, 7, 'knight', i ? 'Riddare ' + (i + 1) : 'Du'); u.you = !i; units.push(u); }
+  last = performance.now();
+}
+const alive = k => units.filter(u => u.kind === k && u.hp > 0);
+const at = (x, y) => units.find(u => u.hp > 0 && u.x === x && u.y === y);
+const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+const rnd = r => r[0] + Math.floor(Math.random() * (r[1] - r[0] + 1));
+
+function tryMove(u, dx, dy) {
+  const nx = u.x + dx, ny = u.y + dy;
+  if (nx < 0 || ny < 0 || nx >= W || ny >= H || at(nx, ny)) return false;
+  u.x = nx; u.y = ny; return true;
+}
+function step(u, tx, ty) {
+  const opts = [[Math.sign(tx - u.x), 0], [0, Math.sign(ty - u.y)]];
+  if (Math.abs(ty - u.y) > Math.abs(tx - u.x)) opts.reverse();
+  for (const [dx, dy] of opts) if ((dx || dy) && tryMove(u, dx, dy)) return;
+}
+function hit(a, b) { b.hp = Math.max(0, b.hp - rnd(a.dmg)); }
+function nearest(u, list) {
+  return list.reduce((b, o) => (!b || dist(u, o) < dist(u, b) ? o : b), null);
+}
+
+function update(dt) {
+  if (state !== 'fight') return;
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    u.cd -= dt; u.mv -= dt;
+    if (u.you) continue;
+    const t = nearest(u, alive(u.kind === 'demon' ? 'knight' : 'demon'));
+    if (!t) continue;
+    if (dist(u, t) === 1) {
+      if (u.cd <= 0) { hit(u, t); u.cd = u.kind === 'demon' ? 1.0 : 0.9; }
+    } else if (u.mv <= 0) { step(u, t.x, t.y); u.mv = u.kind === 'demon' ? 0.55 : 0.5; }
+  }
+  if (units[0].hp <= 0) { state = 'lost'; msg = '💀 Du dog! Annihilator är inte lätt. Tryck Starta om.'; }
+  else if (!alive('demon').length) { state = 'won'; msg = '🏆 Alla demoner döda! Gå in i kistan 🎁.'; }
+}
+
+function startFight() {
+  state = 'fight'; msg = 'Strid! Gå intill en demon och tryck mellanslag.';
+  [[2,1],[4,1],[6,1],[3,3],[5,3],[7,3]].forEach((p, i) => units.push(mk(p[0], p[1], 'demon', 'Demon ' + (i + 1))));
+  units.forEach(u => { u.cd = 0.5; u.mv = 0.5; });
+}
+function press(code) {
+  const me = units[0];
+  if (state === 'lost') return;
+  const dirs = { ArrowUp:[0,-1], KeyW:[0,-1], ArrowDown:[0,1], KeyS:[0,1], ArrowLeft:[-1,0], KeyA:[-1,0], ArrowRight:[1,0], KeyD:[1,0] };
+  if (dirs[code]) {
+    const [dx, dy] = dirs[code], nx = me.x + dx, ny = me.y + dy;
+    if (state === 'idle' && nx === lever.x && ny === lever.y) return startFight();
+    if (state === 'won' && nx === chest.x && ny === chest.y) { msg = '🎁 Du fick Magic Plate Armor! Du klarade Annihilator!'; return; }
+    if (me.mv <= 0) { tryMove(me, dx, dy); me.mv = 0.15; }
+  } else if (code === 'Space' && state === 'fight' && me.cd <= 0) {
+    const t = alive('demon').find(d => dist(d, me) === 1);
+    if (t) { hit(me, t); me.cd = 0.7; }
+  }
+}
+function drink() {
+  const me = units[0];
+  if (state === 'fight' && potions > 0 && me.hp < me.max) { potions--; me.hp = Math.min(me.max, me.hp + 30); }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    ctx.fillStyle = (x + y) % 2 ? '#3b2a20' : '#33241b';
+    ctx.fillRect(x * T, y * T, T, T);
+  }
+  ctx.font = '40px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('🔧', lever.x * T + 32, lever.y * T + 32);
+  if (state === 'won') ctx.fillText('🎁', chest.x * T + 32, chest.y * T + 32);
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    ctx.fillText(u.kind === 'demon' ? '👹' : (u.you ? '🧙' : '🛡️'), u.x * T + 32, u.y * T + 28);
+    ctx.fillStyle = '#000'; ctx.fillRect(u.x * T + 8, u.y * T + 54, 48, 6);
+    ctx.fillStyle = u.kind === 'demon' ? '#d33' : '#3c3'; ctx.fillRect(u.x * T + 8, u.y * T + 54, 48 * u.hp / u.max, 6);
+  }
+  ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.fillRect(0, 0, cv.width, 26);
+  ctx.fillStyle = '#fff'; ctx.font = '14px Georgia';
+  ctx.fillText(msg + '  | HP ' + units[0].hp + '/' + units[0].max + ' | Potions ' + potions, cv.width / 2, 13);
+}
+function loop(now) {
+  update(Math.min(0.1, (now - last) / 1000)); last = now;
+  for (const k in keys) if (keys[k]) press(k);
+  draw(); requestAnimationFrame(loop);
+}
+addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'KeyE' && !e.repeat) drink();
+  keys[e.code] = true;
+});
+addEventListener('keyup', e => keys[e.code] = false);
+document.getElementById('restart').onclick = reset;
+reset(); requestAnimationFrame(loop);
+</script>
+</body>
+</html>
